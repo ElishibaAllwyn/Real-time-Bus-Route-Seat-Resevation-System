@@ -1,0 +1,605 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_BUSES 3
+#define ROWS 8
+#define COLS 4 // Col 0 & 3: Window, Col 1 & 2: Aisle
+#define MAX_NAME 50
+
+// ================= STRUCTURES =================
+
+// Waitlist Queue Node (FIFO Linked List using Pointers)
+typedef struct WaitlistNode {
+    char passengerName[MAX_NAME];
+    int daysInAdvance;
+    struct WaitlistNode *next;
+} WaitlistNode;
+
+// Bus Structure with 2D Array Seat Map & Waitlist Pointers
+typedef struct {
+    int busId;
+    char route[60];
+    float basePrice;
+    int seats[ROWS][COLS]; // 0 = Available, 1 = Booked
+    int bookedCount;
+    float totalRevenue;
+    WaitlistNode *wlFront;
+    WaitlistNode *wlRear;
+} Bus;
+
+// Dynamic Booking List Node (Linked List using Pointers)
+typedef struct Booking {
+    int bookingId;
+    int busId;
+    char passengerName[MAX_NAME];
+    int row;
+    int col;
+    float farePaid;
+    struct Booking *next;
+} Booking;
+
+// ================= GLOBAL STATE =================
+
+Bus buses[MAX_BUSES];
+Booking *bookingHead = NULL;
+int nextBookingId = 1001;
+
+// ================= UTILITY FUNCTIONS =================
+
+void clearInputBuffer() {
+    int c;
+    while ((c = getchar()) != '\n' && c != EOF);
+}
+
+void initBuses() {
+    int ids[MAX_BUSES] = {101, 102, 103};
+    const char *routes[MAX_BUSES] = {
+        "Delhi -> Jaipur Express",
+        "Lucknow -> Delhi AC",
+        "Mumbai -> Pune Volvo"
+    };
+    float prices[MAX_BUSES] = {500.0f, 800.0f, 450.0f};
+
+    for (int i = 0; i < MAX_BUSES; i++) {
+        buses[i].busId = ids[i];
+        strcpy(buses[i].route, routes[i]);
+        buses[i].basePrice = prices[i];
+        buses[i].bookedCount = 0;
+        buses[i].totalRevenue = 0.0f;
+        buses[i].wlFront = NULL;
+        buses[i].wlRear = NULL;
+
+        for (int r = 0; r < ROWS; r++) {
+            for (int c = 0; c < COLS; c++) {
+                buses[i].seats[r][c] = 0;
+            }
+        }
+    }
+}
+
+Bus* findBusById(int busId) {
+    for (int i = 0; i < MAX_BUSES; i++) {
+        if (buses[i].busId == busId) {
+            return &buses[i];
+        }
+    }
+    return NULL;
+}
+
+// Pricing Tiers (Window +20%, Aisle Base) + Advance Booking Discount (>=7 days: 15% off)
+float calculateFare(int col, int daysInAdvance, float basePrice) {
+    float fare = basePrice;
+    if (col == 0 || col == COLS - 1) {
+        fare *= 1.20f; // 20% Window seat surcharge
+    }
+    if (daysInAdvance >= 7) {
+        fare *= 0.85f; // 15% Advance booking discount
+    }
+    return fare;
+}
+
+const char* getSeatType(int col) {
+    return (col == 0 || col == COLS - 1) ? "Window" : "Aisle";
+}
+
+// ================= LINKED LIST & QUEUE OPERATIONS =================
+
+Booking* addBookingRecord(int busId, const char *name, int row, int col, float fare) {
+    Booking *newNode = (Booking*)malloc(sizeof(Booking));
+    if (!newNode) {
+        printf("Memory allocation failed!\n");
+        return NULL;
+    }
+    newNode->bookingId = nextBookingId++;
+    newNode->busId = busId;
+    strncpy(newNode->passengerName, name, MAX_NAME - 1);
+    newNode->passengerName[MAX_NAME - 1] = '\0';
+    newNode->row = row;
+    newNode->col = col;
+    newNode->farePaid = fare;
+    newNode->next = bookingHead;
+    bookingHead = newNode;
+    return newNode;
+}
+
+void enqueueWaitlist(Bus *b, const char *name, int daysInAdvance) {
+    WaitlistNode *newNode = (WaitlistNode*)malloc(sizeof(WaitlistNode));
+    if (!newNode) {
+        printf("Memory allocation failed!\n");
+        return;
+    }
+    strncpy(newNode->passengerName, name, MAX_NAME - 1);
+    newNode->passengerName[MAX_NAME - 1] = '\0';
+    newNode->daysInAdvance = daysInAdvance;
+    newNode->next = NULL;
+
+    if (b->wlRear == NULL) {
+        b->wlFront = b->wlRear = newNode;
+    } else {
+        b->wlRear->next = newNode;
+        b->wlRear = newNode;
+    }
+    printf(">> Bus is full. '%s' has been added to the Waitlist for Bus %d.\n", name, b->busId);
+}
+
+int dequeueWaitlist(Bus *b, char *nameOut, int *daysOut) {
+    if (b->wlFront == NULL) return 0;
+
+    WaitlistNode *temp = b->wlFront;
+    strcpy(nameOut, temp->passengerName);
+    *daysOut = temp->daysInAdvance;
+
+    b->wlFront = b->wlFront->next;
+    if (b->wlFront == NULL) {
+        b->wlRear = NULL;
+    }
+    free(temp);
+    return 1;
+}
+
+// ================= DISPLAY FUNCTIONS =================
+
+void displayBuses() {
+    printf("\n==================== AVAILABLE BUSES ====================\n");
+    printf("%-8s %-26s %-12s %-10s\n", "Bus ID", "Route", "Available", "Base Fare");
+    printf("---------------------------------------------------------\n");
+    int totalCapacity = ROWS * COLS;
+    for (int i = 0; i < MAX_BUSES; i++) {
+        int available = totalCapacity - buses[i].bookedCount;
+        printf("%-8d %-26s %2d / %-7d Rs. %.2f\n",
+               buses[i].busId, buses[i].route, available, totalCapacity, buses[i].basePrice);
+    }
+    printf("=========================================================\n");
+}
+
+void displaySeatMap(Bus *b) {
+    printf("\n--- Seat Map for Bus %d (%s) ---\n", b->busId, b->route);
+    printf("Legend: [O] = Available, [X] = Booked | W = Window (+20%%), A = Aisle\n\n");
+    printf("        Col 0(W)  Col 1(A)    |   Col 2(A)  Col 3(W)\n");
+    for (int r = 0; r < ROWS; r++) {
+        printf("Row %d :   ", r);
+        for (int c = 0; c < COLS; c++) {
+            printf("[%c]       ", b->seats[r][c] ? 'X' : 'O');
+            if (c == 1) printf("|     "); // Aisle separator
+        }
+        printf("\n");
+    }
+    printf("\n");
+}
+
+void displayWaitlist() {
+    int busId;
+    displayBuses();
+    printf("Enter Bus ID to view waitlist: ");
+    if (scanf("%d", &busId) != 1) {
+        clearInputBuffer();
+        printf("Invalid input.\n");
+        return;
+    }
+
+    Bus *b = findBusById(busId);
+    if (!b) {
+        printf("Bus not found.\n");
+        return;
+    }
+
+    printf("\n--- Waitlist for Bus %d (%s) ---\n", b->busId, b->route);
+    if (b->wlFront == NULL) {
+        printf("Waitlist is currently empty.\n");
+        return;
+    }
+
+    WaitlistNode *curr = b->wlFront;
+    int pos = 1;
+    while (curr != NULL) {
+        printf("%d. %s (Advance days: %d)\n", pos++, curr->passengerName, curr->daysInAdvance);
+        curr = curr->next;
+    }
+}
+
+// ================= CORE BOOKING & ALLOCATION =================
+
+// Dynamic Seat Allocation Helper (finds best open seat by preference)
+int findDynamicSeat(Bus *b, int preferWindow, int *outRow, int *outCol) {
+    for (int r = 0; r < ROWS; r++) {
+        for (int c = 0; c < COLS; c++) {
+            int isWindow = (c == 0 || c == COLS - 1);
+            if (b->seats[r][c] == 0 && isWindow == preferWindow) {
+                *outRow = r;
+                *outCol = c;
+                return 1;
+            }
+        }
+    }
+    // Fallback to any available seat
+    for (int r = 0; r < ROWS; r++) {
+        for (int c = 0; c < COLS; c++) {
+            if (b->seats[r][c] == 0) {
+                *outRow = r;
+                *outCol = c;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+void bookSingleSeat() {
+    int busId, days, mode, r = -1, c = -1;
+    char name[MAX_NAME];
+
+    displayBuses();
+    printf("Enter Bus ID: ");
+    if (scanf("%d", &busId) != 1) { clearInputBuffer(); return; }
+    Bus *b = findBusById(busId);
+    if (!b) { printf("Invalid Bus ID.\n"); return; }
+
+    clearInputBuffer();
+    printf("Enter Passenger Name: ");
+    fgets(name, MAX_NAME, stdin);
+    name[strcspn(name, "\n")] = '\0';
+
+    printf("Days booked in advance (7+ days = 15%% off): ");
+    if (scanf("%d", &days) != 1 || days < 0) { clearInputBuffer(); days = 0; }
+
+    // If bus is full, add to Waitlist Queue
+    if (b->bookedCount >= ROWS * COLS) {
+        enqueueWaitlist(b, name, days);
+        return;
+    }
+
+    displaySeatMap(b);
+    printf("1. Manual Seat Selection\n2. Dynamic Auto-Allocation (Window/Aisle Preference)\nChoose option: ");
+    if (scanf("%d", &mode) != 1) { clearInputBuffer(); return; }
+
+    if (mode == 1) {
+        printf("Enter Row (0-%d) and Col (0-%d): ", ROWS - 1, COLS - 1);
+        if (scanf("%d %d", &r, &c) != 2 || r < 0 || r >= ROWS || c < 0 || c >= COLS) {
+            clearInputBuffer();
+            printf("Invalid seat coordinates.\n");
+            return;
+        }
+        if (b->seats[r][c] == 1) {
+            printf("Seat [%d, %d] is already booked!\n", r, c);
+            return;
+        }
+    } else if (mode == 2) {
+        int pref;
+        printf("Preference (1 = Window, 0 = Aisle): ");
+        scanf("%d", &pref);
+        if (!findDynamicSeat(b, pref ? 1 : 0, &r, &c)) {
+            enqueueWaitlist(b, name, days);
+            return;
+        }
+    } else {
+        printf("Invalid option.\n");
+        return;
+    }
+
+    float fare = calculateFare(c, days, b->basePrice);
+    b->seats[r][c] = 1;
+    b->bookedCount++;
+    b->totalRevenue += fare;
+
+    Booking *rec = addBookingRecord(b->busId, name, r, c, fare);
+    if (rec) {
+        printf("\n>> Booking Confirmed!\n");
+        printf("   Booking ID : %d\n", rec->bookingId);
+        printf("   Passenger  : %s\n", rec->passengerName);
+        printf("   Bus & Seat : Bus %d | Row %d, Col %d (%s)\n", b->busId, r, c, getSeatType(c));
+        printf("   Fare Paid  : Rs. %.2f\n", fare);
+    }
+}
+
+// Algorithm: Find Best Available Contiguous Seats in the Same Row for Group Bookings
+void bookGroupSeats() {
+    int busId, groupSize, days;
+    char groupName[MAX_NAME];
+
+    displayBuses();
+    printf("Enter Bus ID: ");
+    if (scanf("%d", &busId) != 1) { clearInputBuffer(); return; }
+    Bus *b = findBusById(busId);
+    if (!b) { printf("Invalid Bus ID.\n"); return; }
+
+    printf("Enter Group Size (2 to %d contiguous seats in a row): ", COLS);
+    if (scanf("%d", &groupSize) != 1 || groupSize < 2 || groupSize > COLS) {
+        clearInputBuffer();
+        printf("Invalid group size. Must be between 2 and %d.\n", COLS);
+        return;
+    }
+
+    clearInputBuffer();
+    printf("Enter Group Lead Name: ");
+    fgets(groupName, MAX_NAME, stdin);
+    groupName[strcspn(groupName, "\n")] = '\0';
+
+    printf("Days booked in advance (7+ days = 15%% off): ");
+    if (scanf("%d", &days) != 1 || days < 0) { clearInputBuffer(); days = 0; }
+
+    // Contiguous Seat Search Algorithm
+    int foundRow = -1, startCol = -1;
+    for (int r = 0; r < ROWS; r++) {
+        int consecutive = 0;
+        for (int c = 0; c < COLS; c++) {
+            if (b->seats[r][c] == 0) {
+                consecutive++;
+                if (consecutive == groupSize) {
+                    foundRow = r;
+                    startCol = c - groupSize + 1;
+                    break;
+                }
+            } else {
+                consecutive = 0;
+            }
+        }
+        if (foundRow != -1) break;
+    }
+
+    if (foundRow == -1) {
+        printf("\n>> Could not find %d contiguous seats together on Bus %d.\n", groupSize, b->busId);
+        return;
+    }
+
+    float totalGroupFare = 0.0f;
+    printf("\n>> Contiguous Block Found! Booking Row %d, Columns %d to %d:\n",
+           foundRow, startCol, startCol + groupSize - 1);
+
+    for (int c = startCol; c < startCol + groupSize; c++) {
+        float fare = calculateFare(c, days, b->basePrice);
+        b->seats[foundRow][c] = 1;
+        b->bookedCount++;
+        b->totalRevenue += fare;
+        totalGroupFare += fare;
+
+        char memberLabel[MAX_NAME];
+        snprintf(memberLabel, MAX_NAME, "%s (Grp %d)", groupName, c - startCol + 1);
+        Booking *rec = addBookingRecord(b->busId, memberLabel, foundRow, c, fare);
+        if (rec) {
+            printf("   - ID: %d | Seat [%d, %d] (%s) | Rs. %.2f\n",
+                   rec->bookingId, foundRow, c, getSeatType(c), fare);
+        }
+    }
+    printf("   Total Group Fare: Rs. %.2f\n", totalGroupFare);
+}
+
+// ================= CANCELLATION & AUTO WAITLIST PROMOTION =================
+
+void cancelBooking() {
+    int id;
+    printf("Enter Booking ID to cancel: ");
+    if (scanf("%d", &id) != 1) { clearInputBuffer(); return; }
+
+    Booking *curr = bookingHead;
+    Booking *prev = NULL;
+
+    while (curr != NULL && curr->bookingId != id) {
+        prev = curr;
+        curr = curr->next;
+    }
+
+    if (!curr) {
+        printf("Booking ID %d not found.\n", id);
+        return;
+    }
+
+    Bus *b = findBusById(curr->busId);
+    int freedRow = curr->row;
+    int freedCol = curr->col;
+
+    // Free seat and update revenue
+    if (b) {
+        b->seats[freedRow][freedCol] = 0;
+        b->bookedCount--;
+        b->totalRevenue -= curr->farePaid;
+    }
+
+    printf("\n>> Booking %d (%s) cancelled. Refund: Rs. %.2f\n",
+           curr->bookingId, curr->passengerName, curr->farePaid);
+
+    // Unlink and free booking node
+    if (prev == NULL) {
+        bookingHead = curr->next;
+    } else {
+        prev->next = curr->next;
+    }
+    free(curr);
+
+    // Dynamic Seat Allocation from Waitlist Queue
+    if (b && b->wlFront != NULL) {
+        char wlName[MAX_NAME];
+        int wlDays;
+        if (dequeueWaitlist(b, wlName, &wlDays)) {
+            float newFare = calculateFare(freedCol, wlDays, b->basePrice);
+            b->seats[freedRow][freedCol] = 1;
+            b->bookedCount++;
+            b->totalRevenue += newFare;
+
+            Booking *promoted = addBookingRecord(b->busId, wlName, freedRow, freedCol, newFare);
+            if (promoted) {
+                printf(">> WAITLIST PROMOTION: '%s' automatically assigned Seat [%d, %d]!\n",
+                       wlName, freedRow, freedCol);
+                printf("   New Booking ID: %d | Fare: Rs. %.2f\n", promoted->bookingId, newFare);
+            }
+        }
+    }
+}
+
+// ================= SEARCH & REPORTING =================
+
+void searchBookings() {
+    int choice;
+    printf("\nSearch by: 1. Booking ID  2. Passenger Name\nChoose: ");
+    if (scanf("%d", &choice) != 1) { clearInputBuffer(); return; }
+
+    int found = 0;
+    if (choice == 1) {
+        int id;
+        printf("Enter Booking ID: ");
+        scanf("%d", &id);
+        for (Booking *curr = bookingHead; curr != NULL; curr = curr->next) {
+            if (curr->bookingId == id) {
+                printf("Found -> ID: %d | Name: %s | Bus: %d | Seat: [%d,%d] (%s) | Fare: Rs. %.2f\n",
+                       curr->bookingId, curr->passengerName, curr->busId,
+                       curr->row, curr->col, getSeatType(curr->col), curr->farePaid);
+                found = 1;
+                break;
+            }
+        }
+    } else if (choice == 2) {
+        char query[MAX_NAME];
+        clearInputBuffer();
+        printf("Enter Passenger Name (or substring): ");
+        fgets(query, MAX_NAME, stdin);
+        query[strcspn(query, "\n")] = '\0';
+
+        for (Booking *curr = bookingHead; curr != NULL; curr = curr->next) {
+            if (strstr(curr->passengerName, query) != NULL) {
+                printf("Found -> ID: %d | Name: %s | Bus: %d | Seat: [%d,%d] (%s) | Fare: Rs. %.2f\n",
+                       curr->bookingId, curr->passengerName, curr->busId,
+                       curr->row, curr->col, getSeatType(curr->col), curr->farePaid);
+                found = 1;
+            }
+        }
+    }
+
+    if (!found) printf("No matching booking records found.\n");
+}
+
+void generateDailyReport() {
+    int totalCapacity = ROWS * COLS;
+    int grandBooked = 0;
+    float grandRevenue = 0.0f;
+
+    printf("\n==================== DAILY REVENUE & OCCUPANCY REPORT ====================\n");
+    printf("%-8s %-24s %-10s %-12s %-10s %-12s\n",
+           "Bus ID", "Route", "Booked", "Occupancy", "Waitlist", "Revenue");
+    printf("--------------------------------------------------------------------------\n");
+
+    for (int i = 0; i < MAX_BUSES; i++) {
+        int wlCount = 0;
+        for (WaitlistNode *w = buses[i].wlFront; w != NULL; w = w->next) wlCount++;
+
+        float occupancy = ((float)buses[i].bookedCount / totalCapacity) * 100.0f;
+        printf("%-8d %-24s %2d / %-5d %6.2f%%      %-10d Rs. %-9.2f\n",
+               buses[i].busId, buses[i].route, buses[i].bookedCount, totalCapacity,
+               occupancy, wlCount, buses[i].totalRevenue);
+
+        grandBooked += buses[i].bookedCount;
+        grandRevenue += buses[i].totalRevenue;
+    }
+
+    float totalOccupancy = ((float)grandBooked / (totalCapacity * MAX_BUSES)) * 100.0f;
+    printf("--------------------------------------------------------------------------\n");
+    printf("TOTAL FLEET: %d / %d seats booked (%.2f%%) | Total Revenue: Rs. %.2f\n",
+           grandBooked, totalCapacity * MAX_BUSES, totalOccupancy, grandRevenue);
+    printf("==========================================================================\n");
+}
+
+void freeAllMemory() {
+    Booking *bCurr = bookingHead;
+    while (bCurr != NULL) {
+        Booking *next = bCurr->next;
+        free(bCurr);
+        bCurr = next;
+    }
+    for (int i = 0; i < MAX_BUSES; i++) {
+        WaitlistNode *wCurr = buses[i].wlFront;
+        while (wCurr != NULL) {
+            WaitlistNode *next = wCurr->next;
+            free(wCurr);
+            wCurr = next;
+        }
+    }
+}
+
+// ================= MAIN MENU =================
+
+int main() {
+    initBuses();
+    int choice;
+
+    while (1) {
+        printf("\n=== REAL-TIME BUS ROUTE & SEAT RESERVATION SYSTEM ===\n");
+        printf("1. View All Buses\n");
+        printf("2. View Bus Seat Map\n");
+        printf("3. Book Single Seat (Manual / Dynamic)\n");
+        printf("4. Group Booking (Contiguous Seats)\n");
+        printf("5. Cancel Booking (Auto Waitlist Promotion)\n");
+        printf("6. Search Bookings\n");
+        printf("7. View Bus Waitlist\n");
+        printf("8. Generate Daily Revenue & Occupancy Report\n");
+        printf("9. Exit\n");
+        printf("Enter your choice: ");
+
+        if (scanf("%d", &choice) != 1) {
+            clearInputBuffer();
+            printf("Invalid input. Please enter a number.\n");
+            continue;
+        }
+
+        switch (choice) {
+            case 1:
+                displayBuses();
+                break;
+            case 2: {
+                int id;
+                displayBuses();
+                printf("Enter Bus ID: ");
+                if (scanf("%d", &id) == 1) {
+                    Bus *b = findBusById(id);
+                    if (b) displaySeatMap(b);
+                    else printf("Bus not found.\n");
+                } else {
+                    clearInputBuffer();
+                }
+                break;
+            }
+            case 3:
+                bookSingleSeat();
+                break;
+            case 4:
+                bookGroupSeats();
+                break;
+            case 5:
+                cancelBooking();
+                break;
+            case 6:
+                searchBookings();
+                break;
+            case 7:
+                displayWaitlist();
+                break;
+            case 8:
+                generateDailyReport();
+                break;
+            case 9:
+                freeAllMemory();
+                printf("Memory freed. Exiting system...\n");
+                return 0;
+            default:
+                printf("Invalid choice. Try again.\n");
+        }
+    }
+}
