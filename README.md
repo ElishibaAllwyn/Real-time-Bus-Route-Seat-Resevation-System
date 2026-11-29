@@ -1,6 +1,7 @@
-# Real-time-Bus-Route-Seat-Resevation-System
+**Real-time-Bus-Route-Seat-Resevation-System**
  The Real-Time Bus Route &amp; Seat Reservation System is a web-based simulation developed using HTML, CSS and JavaScript. The project is designed to simplify bus seat reservations and manage multiple buses with different routes and seating capacities.  It provides an interactive seat map that allows passengers to select and reserve seats.
-Technologies used
+
+**TECHNOLOGIES USED:**
 - HTML5
 - CSS3
 - JavaScript (vanilla)
@@ -36,15 +37,6 @@ Technologies used
 
 14\. **User-Friendly Interface:** Provides a simple and interactive dashboard for managing bus reservations.
 
- **How to Run the Project**
-
-1. Download and extract the project ZIP file.
-2. Open **VS Code**.
-3. Click **File → Open Folder** and select the project folder.
-4. Install the **Live Server** extension.
-5. Open `index.html`.
-6. Right-click and select **Open with Live Server**.
-7. The Bus Reservation System will open in your web browser.
 
  **How to Run the Project**
 
@@ -56,7 +48,7 @@ Technologies used
 6. Right-click and select **Open with Live Server**.
 7. The Bus Reservation System will open in your web browser.
 
-Limitations
+**Limitations**
 1. The system is a simulation and is not connected to real bus operators.
 2. It does not support actual online payment transactions.
 3. Bus routes and seat details are limited to the sample data provided.
@@ -66,4 +58,17 @@ Limitations
 7. The system requires a web browser and an internet connection to access the project through Live Server.
 8. It does not include a secure user login or authentication system.
 
-15\. **Responsive Design:** Supports different screen sizes, including desktops, tablets and mobile devices.
+**Future Scope**
+1. Database Integration: Use MySQL or SQLite to store passenger and booking information permanently.
+2. Online Payment: Integrate secure online payment facilities.
+3. User Authentication: Add login and registration facilities for passengers and administrators.
+4. Automatic Waiting-List Management: Automatically allocate available seats to waiting passengers after cancellation.
+5. Web Application: Convert the system into a website for online bus reservations.
+6. Mobile Application: Develop an Android or iOS application.
+7. Advanced Seat Selection: Provide interactive seat maps with window, aisle and premium seating options.
+8. Notifications: Send booking confirmations and cancellation alerts through email or SMS.
+9. Advanced Reports: Generate date-wise revenue, passenger and occupancy reports.
+
+Author
+Elishiba Allwyn
+B.Tech CSE - AIML
